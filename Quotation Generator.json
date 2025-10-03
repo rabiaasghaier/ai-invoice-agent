@@ -1,0 +1,509 @@
+{
+  "name": "Quotation Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Quotatioon",
+        "formDescription": "Create quotations",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Your Email ",
+              "placeholder": "rabiasghaier2@gmail.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company Name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Phone",
+              "fieldType": "number"
+            },
+            {
+              "fieldLabel": "What items do you Need"
+            },
+            {
+              "fieldLabel": "Logo",
+              "fieldType": "file",
+              "multipleFiles": false,
+              "acceptFileTypes": ".jpg .png",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.3,
+      "position": [
+        -16,
+        0
+      ],
+      "id": "89505cf4-db20-4259-bef4-39f2458f0de1",
+      "name": "On form submission",
+      "webhookId": "2fea3eb0-ff11-4d36-86d0-0748f3efa759"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get form data from the submission\nconst formData = $json;\n\n// Extract the form fields\nconst clientName = formData['Your Name'] || \"\";\nconst clientEmail = formData['Your Email'] || \"\";\nconst clientCompany = formData['Company Name'] || \"\";\nconst clientPhone = formData['Phone Number'] || \"\";\nconst requestText = formData['What items do you need?'] || \"\";\n\n// Normalize the request text\nlet norm = requestText;\nnorm = norm.replace(/\\s+/g, ' ').trim();\nnorm = norm.replace(/[\"“”‘’]/g, \"\").replace(/[^\\w\\s]/g, \"\");\nnorm = norm.replace(/\\b(\\d+)\\s*[xX]\\s*/gi, '$1 x ');\nnorm = norm.replace(/(\\d{2,3})\\s*(?:inch|inches|\\b[in]\\b)/gi, '$1 in');\nnorm = norm.replace(/\\bpcs?\\b/gi, 'pcs');\nnorm = norm.replace(/\\btvs?\\b/gi, 'tv');\n\nfunction guessCurrency(s) {\n  s = s.toLowerCase();\n  if (/\\busd\\b/.test(s) || /\\$/.test(s)) return 'USD';\n  if (/\\blbp\\b/.test(s)) return 'LBP';\n  if (/\\beur\\b/.test(s)) return 'EUR';\n  if (/\\baed\\b/.test(s)) return 'AED';\n  return 'USD';\n}\n\nconst currencyGuess = guessCurrency(norm);\nconst hasArabic = /[\\u0600-\\u06FF]/.test(norm);\nconst lang = hasArabic ? 'ar-LB' : 'en';\n\n// Create the output object without the logo data\nconst out = {\n  rawText: requestText,\n  normalizedText: norm,\n  lang: lang,\n  hasArabic: hasArabic,\n  tokens: norm.split(/\\s+/).length > 0,\n  currencyGuess: currencyGuess,\n  attachments: [],\n  meta: {\n    client_email: clientEmail,\n    client_name: clientName,\n    client_company: clientCompany,\n    client_phone: clientPhone,\n    date: formData.submittedAt || new Date().toISOString()\n  }\n};\n\n// Return the JSON and pass the binary data through for the upload node\nreturn {\n  json: out,\n  binary: $binary\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        -240
+      ],
+      "id": "d63b5d6f-61f6-4029-bd9d-cc2d3c0747cd",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-2.5-pro",
+          "mode": "list",
+          "cachedResultName": "models/gemini-2.5-pro"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a quotation parser for a Telegram bot.\nYour only job is to turn the user request into STRICT JSON following the schema.\nNo commentary, no explanations.",
+              "role": "model"
+            },
+            {
+              "content": "=Extract from this text:\n{{ $json.normalizedText }}\n\nRespond ONLY with valid JSON:\n\n{\n  \"client\": {\"name\": \"\", \"company\": \"\", \"email\": \"\"},\n  \"items\": [\n    {\"name\": \"string\", \"qty\": number, \"unit\": \"string\", \"notes\": \"string\"}\n  ],\n  \"requirements\": {\"delivery_date\": \"\", \"installation\": false, \"warranty\": \"\"},\n  \"meta\": {\"language\": \"{{ $json.lang }}\", \"currency\": \"{{ $json.currencyGuess }}\"}\n}\n"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1,
+      "position": [
+        448,
+        -368
+      ],
+      "id": "b5b0cdce-943f-421a-9fa6-f3e4397d2b3f",
+      "name": "Message a model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "o0UqVE3Ux8wilV0d",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge metadata AND handle AI response structure\nlet data = $json;\n\n// Unwrap if nested (OpenAI format)\nif (data.message?.content) {\n  data = data.message.content;\n}\n\n// Add metadata from normalization\ndata.meta = {\n  ...data.meta,\n  ...$('Extract and Normalize Form Data').item.json.meta\n};\n\n// Ensure items exist (basic check)\nif (!data.items) {\n  data.items = [];\n}\n\nreturn [{ json: data }];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        -240
+      ],
+      "id": "2f0b6f4b-efb3-4ad7-81a7-62a37a520a81",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "42431424-046c-4c1d-8297-15d68be63b59",
+              "name": "persed",
+              "value": "={{ $json }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        -80
+      ],
+      "id": "08262ac3-88d0-49b2-8882-ff3d9b6029a9",
+      "name": "Edit Fields"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1sF1yfYrrW3xONOCxzXimJ7Y2bZaeDzPs1VNYmkh1j-Y",
+          "mode": "list",
+          "cachedResultName": "Inventory",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1sF1yfYrrW3xONOCxzXimJ7Y2bZaeDzPs1VNYmkh1j-Y/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Feuille 1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1sF1yfYrrW3xONOCxzXimJ7Y2bZaeDzPs1VNYmkh1j-Y/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1200,
+        -80
+      ],
+      "id": "97d606bb-5cb4-4080-9dd9-139801c8797d",
+      "name": "Get row(s) in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "ECNA4yEG3peRxZ3X",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1392,
+        -288
+      ],
+      "id": "6efa2c5a-9415-4f50-8d0a-b2065716bb70",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get form data DIRECTLY from the form submission node\nconst formsubmission = $('On form submission').item.json;\n\n// Extract the actual form values\nconst yourName = formsubmission['Your Name'] || \"\";\nconst yourEmail = formsubmission['Your Email'] || \"\";\nconst companyName = formsubmission['Company Name'] || \"Your Company\";\nconst phoneNumber = formsubmission['Phone Number'] || \"\";\n\n// --- Read everything from the Merge output ---\nconst all = $items().map(item => item.json);\n\n// 1) Find the parsed request (UPDATED SIMPLER LOGIC)\nlet parsedItem = null;\n\n// First look for items with 'parsed' wrapper\nfor (const it of all) {\n    if (it?.parsed) {\n        parsedItem = it.parsed;\n        break;\n    }\n}\n\n// If no parsed wrapper, look for direct items array\nif (!parsedItem) {\n    parsedItem = all.find(it => it?.items && Array.isArray(it.items));\n}\n\n// If still nothing, create empty structure to avoid crash\nif (!parsedItem) {\n    parsedItem = { items: [], meta: { currency: \"USD\" } };\n}\n\n// 2) Collect catalog rows (anything with SKU)\nconst rows = all.filter(it => Object.prototype.hasOwnProperty.call(it, \"SKU\"));\n\n// 3) Normalize catalog\nconst catalog = rows.map(r => ({\n    sku: (r.SKU || \"\").trim(),\n    name: (r.Name || \"\").toLowerCase(),\n    aliases: (r.Aliases || \"\").toLowerCase().split(\"|\").map(s => s.trim()).filter(Boolean),\n    unit: (r.Unit || \"pcs\").trim(),\n    unitPrice: Number(r.UnitPrice),\n    currency: (r.Currency || \"USD\").trim(),\n    notes: r.Notes || \"\"\n}));\n\n// 4) Match helpers\nfunction scoreProduct(p, q, sizeHint) {\n    if (!q) return 0;\n    let s = 0;\n    if (p.aliases.includes(q)) s += 3;\n    if (p.name.includes(q) || q.includes(p.name)) s += 2;\n    if (p.aliases.some(a => a.includes(q) || q.includes(a))) s += 1;\n    if (sizeHint) {\n        const n = p.name.replace(/\"/g, \"\").replace(/\\s+/g, \"\");\n        const sz = sizeHint.toLowerCase().replace(/\"/g, \"\").replace(/\\s+/g, \"\");\n        if (n.includes(sz)) s += 2;\n        const num = sz.match(/\\d{2,3}/)?.[0];\n        if (num && n.includes(num)) s += 1;\n    }\n    return s;\n}\n\nfunction bestMatch(item) {\n    const q = (item.name || \"\").toLowerCase().trim();\n    const size = (item.size || \"\").toLowerCase();\n    let best = null, bestScore = -1;\n    for (const p of catalog) {\n        const sc = scoreProduct(p, q, size);\n        if (sc > bestScore) { best = p; bestScore = sc; }\n    }\n    return bestScore > 0 ? best : null;\n}\n\n// 5) Clone parsed request\nconst out = JSON.parse(JSON.stringify(parsedItem));\n\n// --- POPULATE COMPANY INTO DIRECTLY FROM FORM ---\n// Client info (if extracted by AI from the text)\nout.client = out.client || {};\n\n// Company info DIRECTLY from form submission\nout.company = {\n    name: companyName,\n    contact: yourName,\n    email: yourEmail,\n    phone: phoneNumber\n};\n\n// 6) Enrich items with SKU/price/totals\nout.items = (parsedItem.items || []).map(i => {\n    const match = bestMatch(i);\n    const qty = Number(i.qty) || 0;\n    const unit = i.unit || match?.unit || \"pcs\";\n    const unit_price = match?.unitPrice ?? 0;\n    const currency = match?.currency || parsedItem.meta?.currency || \"USD\";\n\n    return {\n        ...i,\n        sku: match?.sku || \"\",\n        name: match?.name || i.name,\n        unit,\n        unit_price,\n        currency,\n        line_total: +(qty * (unit_price || 0)).toFixed(2),\n        matched: !!match\n    };\n});\n\n// 7) Totals\nconst subtotal = out.items.reduce((t, it) => t + (Number(it.line_total) || 0), 0);\nconst tax_rate = 0.11;\nconst tax_amount = +(subtotal * tax_rate).toFixed(2);\nconst total = +(subtotal + tax_amount).toFixed(2);\n\n// 8) Quote header\nout.quote = {\n    number: \"Q-\" + new Date().toISOString().slice(2,10).replace(/-/g,\"\") + \"-\" + Math.floor(Math.random()*9900+1000),\n    date_iso: new Date().toISOString().slice(0,10),\n    valid_until_iso: new Date(Date.now() + 7*86400000).toISOString().slice(0,10),\n    currency: out.items[0]?.currency || parsedItem.meta?.currency || \"USD\",\n    subtotal: +subtotal.toFixed(2),\n    tax_rate,\n    tax_amount,\n    total,\n    terms: \"\",\n};\n\nreturn [{ json: out }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        -16
+      ],
+      "id": "6123e386-7515-4b60-98cd-059265bad116",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "1Tcs-4eQ6t36_8ttdi9uzfTMOg5oU_DbJ",
+          "mode": "list",
+          "cachedResultName": "loog.png",
+          "cachedResultUrl": "https://drive.google.com/file/d/1Tcs-4eQ6t36_8ttdi9uzfTMOg5oU_DbJ/view?usp=drivesdk"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        816,
+        384
+      ],
+      "id": "f538a96c-f3aa-4674-9507-2a0af600ce82",
+      "name": "Download file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "IQCArte8WNcQpiVG",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        1920,
+        128
+      ],
+      "id": "fb5f27bb-bd12-45a3-ab6f-081b5756f0db",
+      "name": "Merge1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// This node receives the merged quote data (in $json) and the logo (in $binary)\nconst q = $json;\nlet logoBase64 = null;\n\n// Reliably convert the binary logo file to a Base64 string if it exists\nif ($binary.data) {\n    // Use the core helper to get the file's raw data as a buffer\n    const buffer = await this.helpers.getBinaryDataBuffer(0, 'data');\n    // Convert the buffer to a Base64 string\n    const base64String = buffer.toString('base64');\n    const mimeType = $binary.data.mimeType;\n\n    // Add a safety check to ensure all parts are valid\n    if (mimeType && base64String) {\n        logoBase64 = `data:${mimeType};base64,${base64String}`;\n    }\n}\n\n// Helper function for formatting currency\nfunction money(n){\n    return (Number(n) || 0).toFixed(2).replace(/\\B(?=(\\d{3})+(?!\\d))/g, \",\");\n}\n\n// Generate the complete HTML\nconst html = `<!doctype html><html><head><meta charset=\"utf-8\"><title>${q.quote.number}</title>\n<style>\nbody{font-family:Inter,Arial,sans-serif;color:#0f172a;margin:40px}\nh1{margin:0 0 8px 0}\n.muted{color:#64748b;font-size:12px}\n.header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;padding-bottom:20px;border-bottom:3px solid #2563eb;}\n.logo-section{flex:0 0 auto;}\n.logo{max-height:80px;max-width:200px;object-fit:contain;}\n.quote-section{text-align:right;flex:1;}\n.badge{font-size:12px;background:#e2e8f0;padding:2px 6px;border-radius:6px;display:inline-block;margin-top:8px;}\ntable{width:100%;border-collapse:collapse;margin-top:16px}\nth,td{padding:8px;border-bottom:1px solid #e5e7eb;text-align:left;font-size:14px}\ntfoot td{border:none;font-weight:600}\n.sig{display:flex;justify-content:space-between;margin-top:60px}\n.line{border-top:1px solid #cbd5e1;margin-top:40px;padding-top:6px;font-size:12px}\n.company-info{font-size:14px;line-height:1.5;}\n</style></head><body>\n<div class=\"header\">\n<div class=\"logo-section\">\n${logoBase64 ? `<img src=\"${logoBase64}\" alt=\"logo\" class=\"logo\">` : ''}\n</div>\n<div class=\"quote-section\">\n<h1>Quotation</h1>\n<div class=\"muted\">No: ${q.quote.number} . Date: ${q.quote.date_iso} . Valid until: ${q.quote.valid_until_iso}</div>\n<div class=\"badge\">${q.quote.currency}</div>\n</div>\n</div>\n\n<div style=\"display:flex;justify-content:space-between;gap:24px\">\n<div> <strong>From</strong><br>\n<div class=\"company-info\">\n${q.company?.name || \"Your Company\"}<br>\n${q.company?.contact ? `Contact: ${q.company.contact}<br>` : \"\"}\n${q.company?.email ? `Email: ${q.company.email}<br>` : \"\"}\n${q.company?.phone ? `Tel: ${q.company.phone}` : \"\"}\n</div>\n</div>\n<div> <strong>To</strong><br>\n<div class=\"company-info\">\n${q.client?.name || \"\"}${q.client?.company ? ` - ${q.client.company}` : \"\"}<br>\n${q.client?.email || \"\"}\n</div>\n</div>\n</div>\n\n<table>\n<thead><tr><th>#</th><th>Items</th><th>Qty</th><th>Units</th><th>Unit Price</th><th>Total</th></tr></thead>\n<tbody>${(q.items || []).map((it,i) => `\n    <tr>\n    <td>${i+1}</td>\n    <td>${it.name}${it.size ? ` <span class=\"muted\">(${it.size})</span>` : \"\"}</td>\n    <td>${it.qty}</td>\n    <td>${it.unit}</td>\n    <td>${q.quote.currency} ${money(it.unit_price)}</td>\n    <td>${q.quote.currency} ${money(it.line_total)}</td>\n    </tr>\n    `).join(\"\")}</tbody>\n<tfoot>\n<tr><td colspan=\"5\" style=\"text-align:right\">Subtotal</td><td>${q.quote.currency} ${money(q.quote.subtotal)}</td></tr>\n<tr><td colspan=\"5\" style=\"text-align:right\">Tax (${Math.round(q.quote.tax_rate*100)}%)</td><td>${q.quote.currency} ${money(q.quote.tax_amount)}</td></tr>\n<tr><td colspan=\"5\" style=\"text-align:right\">Total</td><td>${q.quote.currency} ${money(q.quote.total)}</td></tr>\n</tfoot>\n</table>\n\n${q.quote.terms ? `<p class=\"muted\"><strong>Terms:</strong> ${q.quote.terms}</p>` : \"\"}\n\n<div class=\"sig\">\n    <div class=\"line\">Client Signature</div>\n    <div class=\"line\">for ${q.company?.name || \"Your Company\"}</div>\n</div>\n</body>\n</html>`;\n\n// Return the final data for the PDF mode\nreturn [{\n    json: {\n        html,\n        pdfName: '${q.quote.number}.pdf',\n        client_email: q.client.email || \"\",\n        client_name: q.client?.name || \"\",\n        quote_data: q\n    }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2112,
+        128
+      ],
+      "id": "09034f87-f63b-47aa-b1ba-aca9d77d9058",
+      "name": "Code in JavaScript3"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.pdfshift.io/v3/convert/pdf",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n    \"source\": {{ JSON.stringify($json.html) }},\n    \"format\": \"A4\"\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "={{ $('On form submission').item.json['Company Name'] }}.pdf"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2320,
+        128
+      ],
+      "id": "b499a234-70b8-4ad8-b34e-c94ff5496927",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "odVCP552JvSdP4Z7",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('On form submission').item.json['Your Email '] }}",
+        "subject": "=quotation to {{ $('On form submission').item.json['Company Name'] }}\n",
+        "emailType": "text",
+        "message": "=Hello ,\n\nenjoy your qoutation sir\n\nbest ,\nrabie sghaier\n",
+        "options": {
+          "appendAttribution": false,
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {
+                "property": "={{ $('On form submission').item.json['Company Name'] }}.pdf"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2528,
+        128
+      ],
+      "id": "0c04faa2-bc35-4e91-9414-0c5cffe9c2b7",
+      "name": "Send a message",
+      "webhookId": "73cf5fb1-f45f-4e1e-a635-76b347290f48",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "HLlu6wAUuUPZgdoL",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "inputDataFieldName": "loog",
+        "name": "logo",
+        "driveId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "My Drive"
+        },
+        "folderId": {
+          "__rl": true,
+          "value": "1znkI9xW5WRUtlPT5boys5BxnZ9STR9Bp",
+          "mode": "list",
+          "cachedResultName": "logo_n8n",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/1znkI9xW5WRUtlPT5boys5BxnZ9STR9Bp"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        560,
+        384
+      ],
+      "id": "0c419e84-f8d0-4d94-ba22-e421bb22039a",
+      "name": "Upload file",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "IQCArte8WNcQpiVG",
+          "name": "Google Drive account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Message a model1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Edit Fields",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Edit Fields": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript2": {
+      "main": [
+        [
+          {
+            "node": "Merge1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download file": {
+      "main": [
+        []
+      ]
+    },
+    "Merge1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript3": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload file": {
+      "main": [
+        [
+          {
+            "node": "Download file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c25831d1-f2a1-4bd3-b5bd-02d852b85ac5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "883a6a1aa23bafd738353071fd85bad743e8b0e85f6ba690359a165878850ed3"
+  },
+  "id": "M9an0ESxelN3mw87",
+  "tags": []
+}
